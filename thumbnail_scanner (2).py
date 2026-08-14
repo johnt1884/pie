@@ -488,16 +488,17 @@ def update_sc_date(verbose=False):
     # 2. Identify all target directories
     print("Identifying project directories...")
     target_dirs = {base_path}
+    special_dirs = {'sc', 'landscape', 'landscape rotate', 'edit', 'thumbnails', 'edit thumbnails', 'originals'}
     for root, dirs, files in os.walk(base_path):
         dirs[:] = [d for d in dirs if d.lower() not in skip_dirs]
-        # Any directory with an 'sc' subfolder is a project
-        if 'sc' in dirs:
-            target_dirs.add(os.path.abspath(root))
-        # Any immediate subdirectory of base_path (excluding specials) is a project
-        if os.path.abspath(root) == base_path:
+        abs_root = os.path.abspath(root)
+        if abs_root == base_path:
             for d in dirs:
-                if d.lower() not in ('sc', 'landscape', 'landscape rotate', 'edit', 'thumbnails', 'edit thumbnails'):
+                if d.lower() not in special_dirs:
                     target_dirs.add(os.path.abspath(os.path.join(root, d)))
+        else:
+            if os.path.basename(root).lower() not in special_dirs:
+                target_dirs.add(abs_root)
 
     # 3. Match root shortcuts to project folders using O(N * depth) walk
     print(f"Matching {len(cached)} root shortcuts to {len(target_dirs)} folders...")
@@ -563,6 +564,11 @@ def update_sc_date(verbose=False):
                     print(f"  - {os.path.relpath(directory, base_path)}: {iso_date}")
                 with open(out_file, 'w', encoding='utf-8') as f:
                     f.write(iso_date)
+        elif directory != base_path and os.path.exists(out_file):
+            try:
+                os.remove(out_file)
+            except Exception:
+                pass
     print(f"Scanned {len(target_dirs)} directories, updated {updated_count} scdate.txt files.")
 
 def set_manual_sc_date(verbose=False):
@@ -590,14 +596,17 @@ def set_manual_sc_date(verbose=False):
     # Identify all target directories
     print("Identifying project directories...")
     target_dirs = {base_path}
+    special_dirs = {'sc', 'landscape', 'landscape rotate', 'edit', 'thumbnails', 'edit thumbnails', 'originals'}
     for root, dirs, files in os.walk(base_path):
         dirs[:] = [d for d in dirs if d.lower() not in skip_dirs]
-        if 'sc' in dirs:
-            target_dirs.add(os.path.abspath(root))
-        if os.path.abspath(root) == base_path:
+        abs_root = os.path.abspath(root)
+        if abs_root == base_path:
             for d in dirs:
-                if d.lower() not in ('sc', 'landscape', 'landscape rotate', 'edit', 'thumbnails', 'edit thumbnails'):
+                if d.lower() not in special_dirs:
                     target_dirs.add(os.path.abspath(os.path.join(root, d)))
+        else:
+            if os.path.basename(root).lower() not in special_dirs:
+                target_dirs.add(abs_root)
                     
     updated_count = 0
     for directory in sorted(target_dirs):
@@ -615,21 +624,47 @@ def set_manual_sc_date(verbose=False):
 
 def update_sc_data(verbose=False):
     print("\nUpdating scdata.txt files...")
-    base_path = os.getcwd()
+    base_path = os.path.abspath(os.getcwd())
     skip_dirs = {'.git', '__pycache__', 'thumbnails', 'edit thumbnails', '$recycle.bin', 'system volume information', 'originals'}
+
+    # Remove any scdata.txt accidentally created in the root repository folder
+    root_scdata = os.path.join(base_path, 'scdata.txt')
+    if os.path.exists(root_scdata):
+        try:
+            os.remove(root_scdata)
+        except Exception:
+            pass
+
     # Recursive sc folders
     for root, dirs, files in os.walk(base_path):
         dirs[:] = [d for d in dirs if d.lower() not in skip_dirs]
-        if 'sc' in dirs:
-            sc_path = os.path.join(root, 'sc')
+        abs_root = os.path.abspath(root)
+        if abs_root == base_path:
+            continue
+
+        sc_path = os.path.join(root, 'sc')
+        out = os.path.join(root, 'scdata.txt')
+
+        if os.path.isdir(sc_path):
             links = [f for f in os.listdir(sc_path) if f.lower().endswith('.lnk')]
             if links:
-                out = os.path.join(root, 'scdata.txt')
                 if verbose:
                     print(f"  - {os.path.relpath(root, base_path)}: {len(links)} shortcuts")
                 with open(out, 'w', encoding='utf-8') as f:
                     for l in sorted(links):
                         f.write(l + '\n')
+            else:
+                if os.path.exists(out):
+                    try:
+                        os.remove(out)
+                    except Exception:
+                        pass
+        else:
+            if os.path.exists(out):
+                try:
+                    os.remove(out)
+                except Exception:
+                    pass
 
     # Top-level ".\sc" (grouped target output)
     root_sc = os.path.join(base_path, 'sc')
@@ -670,7 +705,10 @@ def update_sc_data(verbose=False):
 
 def generate_sc_new(verbose=False):
     print("\nGenerating scnew.txt...")
-    base_path = os.getcwd()
+    base_path = os.path.abspath(os.getcwd())
+    special_folders = {'sc', 'landscape', 'landscape rotate', 'edit', 'thumbnails', 'edit thumbnails', 'originals'}
+    skip_dirs = special_folders | {'.git', '__pycache__', '$recycle.bin', 'system volume information'}
+
     root_sc = os.path.join(base_path, 'sc')
     root_links_data = []
     if os.path.exists(root_sc):
@@ -678,63 +716,122 @@ def generate_sc_new(verbose=False):
         if lnk_paths:
             targets_map = get_shortcut_targets_bulk(lnk_paths)
             for p, t in targets_map.items():
-                root_links_data.append({'path': p, 'target': t, 'mtime': os.path.getmtime(p)})
+                if t:
+                    root_links_data.append({'path': p, 'target': os.path.abspath(t), 'mtime': os.path.getmtime(p)})
 
-    for d in os.listdir(base_path):
-        dp = os.path.join(base_path, d)
-        if os.path.isdir(dp) and d != 'sc':
-            proj_sc = os.path.join(dp, 'sc')
-            scnew_file = os.path.join(dp, 'scnew.txt')
-            
-            if not os.path.exists(proj_sc):
-                if os.path.exists(scnew_file): os.remove(scnew_file)
-                continue
-            
-            proj_links = [os.path.join(proj_sc, f) for f in os.listdir(proj_sc) if f.lower().endswith('.lnk')]
-            if not proj_links:
-                if os.path.exists(scnew_file): os.remove(scnew_file)
-                continue
-            
-            matching_root_links = [l for l in root_links_data if l['target'].lower().startswith(dp.lower() + os.sep) or l['target'].lower() == dp.lower()]
-            
-            new_links = []
-            if not matching_root_links:
-                new_links = sorted(proj_links, key=os.path.getmtime)
-            else:
-                cutoff = max(l['mtime'] for l in matching_root_links)
-                new_links = [l for l in proj_links if os.path.getmtime(l) > cutoff]
-                new_links.sort(key=os.path.getmtime)
-            
-            if new_links:
-                if verbose:
-                    print(f"  - {d}: {len(new_links)} new shortcuts")
-                with open(scnew_file, 'w', encoding='utf-8') as f:
-                    for l in new_links:
-                        f.write(os.path.basename(l) + '\n')
-            else:
-                if os.path.exists(scnew_file): os.remove(scnew_file)
+    for root, dirs, files in os.walk(base_path):
+        dirs[:] = [d for d in dirs if d.lower() not in skip_dirs]
+        abs_root = os.path.abspath(root)
+        if abs_root == base_path:
+            continue
+
+        folder_name = os.path.basename(root)
+        if folder_name.lower() in special_folders:
+            continue
+
+        proj_sc = os.path.join(root, 'sc')
+        scnew_file = os.path.join(root, 'scnew.txt')
+
+        if not os.path.exists(proj_sc):
+            if os.path.exists(scnew_file):
+                try:
+                    os.remove(scnew_file)
+                except Exception:
+                    pass
+            continue
+
+        proj_links = [os.path.join(proj_sc, f) for f in os.listdir(proj_sc) if f.lower().endswith('.lnk')]
+        if not proj_links:
+            if os.path.exists(scnew_file):
+                try:
+                    os.remove(scnew_file)
+                except Exception:
+                    pass
+            continue
+
+        matching_root_links = [
+            l for l in root_links_data
+            if l['target'].lower().startswith(abs_root.lower() + os.sep) or l['target'].lower() == abs_root.lower()
+        ]
+
+        new_links = []
+        if not matching_root_links:
+            new_links = sorted(proj_links, key=os.path.getmtime)
+        else:
+            cutoff = max(l['mtime'] for l in matching_root_links)
+            new_links = [l for l in proj_links if os.path.getmtime(l) > cutoff]
+            new_links.sort(key=os.path.getmtime)
+
+        if new_links:
+            rel_dir = os.path.relpath(root, base_path)
+            if verbose:
+                print(f"  - {rel_dir}: {len(new_links)} new shortcuts")
+            with open(scnew_file, 'w', encoding='utf-8') as f:
+                for l in new_links:
+                    f.write(os.path.basename(l) + '\n')
+        else:
+            if os.path.exists(scnew_file):
+                try:
+                    os.remove(scnew_file)
+                except Exception:
+                    pass
 
 def update_selections(verbose=False):
     print("\nUpdating selections.txt files...")
-    base_path = os.getcwd()
+    base_path = os.path.abspath(os.getcwd())
     special_folders = {'sc', 'landscape', 'landscape rotate', 'edit', 'thumbnails', 'edit thumbnails', 'originals'}
-    
-    for d in os.listdir(base_path):
-        dp = os.path.join(base_path, d)
-        if os.path.isdir(dp) and d.lower() not in special_folders:
+    skip_dirs = special_folders | {'.git', '__pycache__', '$recycle.bin', 'system volume information'}
+
+    for root, dirs, files in os.walk(base_path):
+        dirs[:] = [d for d in dirs if d.lower() not in skip_dirs]
+        abs_root = os.path.abspath(root)
+        if abs_root == base_path:
+            continue
+
+        folder_name = os.path.basename(root)
+        if folder_name.lower() in special_folders:
+            continue
+
+        out = os.path.join(root, 'selections.txt')
+
+        try:
+            entries = os.listdir(root)
+        except Exception:
+            entries = []
+
+        dirs_in_root = {
+            e.lower(): e for e in entries if os.path.isdir(os.path.join(root, e))
+        }
+
+        target_subs = ["sc", "Landscape", "Landscape Rotate", "Edit"]
+        has_any_selection_sub = any(sub.lower() in dirs_in_root for sub in target_subs)
+        is_top_level_project = (os.path.dirname(abs_root) == base_path)
+
+        if is_top_level_project or has_any_selection_sub:
             if verbose:
-                print(f"  - {d}")
-            out = os.path.join(dp, 'selections.txt')
+                rel_dir = os.path.relpath(root, base_path)
+                print(f"  - {rel_dir}")
             with open(out, 'w', encoding='utf-8') as f:
-                for sub in ["sc", "Landscape", "Landscape Rotate", "Edit"]:
+                for sub in target_subs:
                     f.write(f"# {sub}\n")
-                    sub_path = os.path.join(dp, sub)
-                    if os.path.exists(sub_path):
-                        items = sorted(os.listdir(sub_path))
-                        for item in items:
-                            if os.path.isfile(os.path.join(sub_path, item)):
-                                f.write(item + '\n')
+                    sub_key = sub.lower()
+                    if sub_key in dirs_in_root:
+                        actual_sub = dirs_in_root[sub_key]
+                        sub_path = os.path.join(root, actual_sub)
+                        try:
+                            items = sorted(os.listdir(sub_path))
+                            for item in items:
+                                if os.path.isfile(os.path.join(sub_path, item)):
+                                    f.write(item + '\n')
+                        except Exception:
+                            pass
                     f.write("\n")
+        else:
+            if os.path.exists(out):
+                try:
+                    os.remove(out)
+                except Exception:
+                    pass
 
 def update_shortcut_database(verbose=False):
     print("\nUpdating Shortcut Database...")
