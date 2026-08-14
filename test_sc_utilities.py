@@ -18,6 +18,38 @@ class TestSCUtilities(unittest.TestCase):
         os.chdir(self.old_cwd)
         shutil.rmtree(self.test_dir, ignore_errors=True)
 
+    def test_get_projects_and_find_videos_subfolders(self):
+        # Top-level project
+        proj_a = os.path.join(self.test_dir, "ProjectA")
+        os.makedirs(proj_a, exist_ok=True)
+        vid_a = os.path.join(proj_a, "videoA.mp4")
+        with open(vid_a, "w") as f: f.write("dummy")
+
+        # Nested project
+        sub_proj = os.path.join(self.test_dir, "ProjectB", "SubCat")
+        os.makedirs(sub_proj, exist_ok=True)
+        vid_b = os.path.join(sub_proj, "videoB.mkv")
+        with open(vid_b, "w") as f: f.write("dummy")
+
+        # Ignored special folder inside ProjectB
+        sc_dir = os.path.join(self.test_dir, "ProjectB", "sc")
+        os.makedirs(sc_dir, exist_ok=True)
+
+        projects = ts.get_projects(self.test_dir)
+        expected_projects = [
+            "ProjectA",
+            "ProjectB",
+            os.path.join("ProjectB", "SubCat")
+        ]
+        self.assertEqual(projects, expected_projects)
+
+        vids_proj_b = ts.find_videos(os.path.join(self.test_dir, "ProjectB"))
+        # ProjectB itself has no videos directly in it or in special dirs
+        self.assertEqual(vids_proj_b, [])
+
+        vids_sub = ts.find_videos(sub_proj)
+        self.assertEqual(vids_sub, [os.path.abspath(vid_b)])
+
     def test_update_sc_data_subfolders(self):
         # Create ProjectA with sc/video1.lnk
         proj_a_sc = os.path.join(self.test_dir, "ProjectA", "sc")

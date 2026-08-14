@@ -15,15 +15,32 @@ from datetime import datetime, timezone
 
 VIDEO_EXTENSIONS = ('.mp4', '.mkv', '.avi', '.mov', '.wmv', '.flv', '.webm')
 IMAGE_EXTENSIONS = ('.jpg', '.jpeg', '.png', '.webp', '.JPG', '.JPEG', '.PNG', '.WEBP')
+SPECIAL_DIRS = {'sc', 'landscape', 'landscape rotate', 'edit', 'thumbnails', 'edit thumbnails', 'originals'}
 
 def get_projects(base_path):
-    return [d for d in os.listdir(base_path) if os.path.isdir(os.path.join(base_path, d)) and not d.startswith('.') and d.lower() != "originals"]
+    base_path = os.path.abspath(base_path)
+    skip_dirs = SPECIAL_DIRS | {'.git', '__pycache__', '$recycle.bin', 'system volume information'}
+    projects = []
+    for root, dirs, files in os.walk(base_path):
+        dirs[:] = [d for d in dirs if d.lower() not in skip_dirs and not d.startswith('.')]
+        abs_root = os.path.abspath(root)
+        if abs_root == base_path:
+            continue
+        rel_path = os.path.relpath(abs_root, base_path)
+        projects.append(rel_path)
+    return sorted(projects)
 
 def find_videos(project_path):
     videos = []
     skip_dirs = {'.git', '__pycache__', 'thumbnails', 'edit thumbnails', '$recycle.bin', 'system volume information', 'originals'}
+    project_path = os.path.abspath(project_path)
     for root, dirs, files in os.walk(project_path):
-        dirs[:] = [d for d in dirs if d.lower() not in skip_dirs]
+        abs_root = os.path.abspath(root)
+        if abs_root == project_path:
+            # Filter out skip_dirs AND subdirectories that are subproject directories (not in SPECIAL_DIRS)
+            dirs[:] = [d for d in dirs if d.lower() not in skip_dirs and d.lower() in SPECIAL_DIRS]
+        else:
+            dirs[:] = [d for d in dirs if d.lower() not in skip_dirs]
         for file in files:
             if file.lower().endswith(VIDEO_EXTENSIONS):
                 videos.append(os.path.join(root, file))
@@ -488,17 +505,8 @@ def update_sc_date(verbose=False):
     # 2. Identify all target directories
     print("Identifying project directories...")
     target_dirs = {base_path}
-    special_dirs = {'sc', 'landscape', 'landscape rotate', 'edit', 'thumbnails', 'edit thumbnails', 'originals'}
-    for root, dirs, files in os.walk(base_path):
-        dirs[:] = [d for d in dirs if d.lower() not in skip_dirs]
-        abs_root = os.path.abspath(root)
-        if abs_root == base_path:
-            for d in dirs:
-                if d.lower() not in special_dirs:
-                    target_dirs.add(os.path.abspath(os.path.join(root, d)))
-        else:
-            if os.path.basename(root).lower() not in special_dirs:
-                target_dirs.add(abs_root)
+    for proj in get_projects(base_path):
+        target_dirs.add(os.path.abspath(os.path.join(base_path, proj)))
 
     # 3. Match root shortcuts to project folders using O(N * depth) walk
     print(f"Matching {len(cached)} root shortcuts to {len(target_dirs)} folders...")
@@ -596,17 +604,8 @@ def set_manual_sc_date(verbose=False):
     # Identify all target directories
     print("Identifying project directories...")
     target_dirs = {base_path}
-    special_dirs = {'sc', 'landscape', 'landscape rotate', 'edit', 'thumbnails', 'edit thumbnails', 'originals'}
-    for root, dirs, files in os.walk(base_path):
-        dirs[:] = [d for d in dirs if d.lower() not in skip_dirs]
-        abs_root = os.path.abspath(root)
-        if abs_root == base_path:
-            for d in dirs:
-                if d.lower() not in special_dirs:
-                    target_dirs.add(os.path.abspath(os.path.join(root, d)))
-        else:
-            if os.path.basename(root).lower() not in special_dirs:
-                target_dirs.add(abs_root)
+    for proj in get_projects(base_path):
+        target_dirs.add(os.path.abspath(os.path.join(base_path, proj)))
                     
     updated_count = 0
     for directory in sorted(target_dirs):
@@ -968,7 +967,6 @@ def run_broken_shortcuts_scan(generate_report=False):
     base_path = os.getcwd()
     projects = get_projects(base_path)
     broken_shortcuts = [] # list of (shortcut_path, current_target)
-    skip_dirs = {'.git', '__pycache__', 'thumbnails', 'edit thumbnails', '$recycle.bin', 'system volume information', 'originals'}
 
     def scan_dir_for_shortcuts(directory, shortcuts_to_check):
         if not os.path.isdir(directory): return
